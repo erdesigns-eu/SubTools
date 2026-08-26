@@ -5,6 +5,7 @@ import SRTTranslator from '../lib/srtTranslator.js';
 import SRTExtractor from '../lib/srtExtractor.js';
 import SRTMerger from "../lib/srtMerger.js";
 import SRTOpenAI from '../translators/srtOpenAI.js';
+import { dirname, extname, join, basename } from 'path';
 
 /**
  * Translate a subtitle file to another language.
@@ -39,10 +40,7 @@ async function translate(): Promise<void> {
     let translateMethod: SRTTranslateMethod;
     switch (translator) {
         case 'openai':
-            translateMethod = new SRTOpenAI({
-                apiKey: translatorSettings.apiKey,
-                model: translatorSettings.model,
-            }).translate;
+            translateMethod = new SRTOpenAI({ model: translatorSettings.model ?? 'gpt-4o-mini' }).translate;
             break;
         default:
             throw new Error(`Translator "${translator}"is not implemented yet.`);
@@ -87,7 +85,8 @@ async function translate(): Promise<void> {
 
     // Save the translated captions to a new SRT file
     const translatedSubtitleContent = parser.stringify(translatedCaptions);
-    const newFilename = filename.replace('.srt', `.${targetLanguage}.srt`);
+    const extension = extname(filename);
+    const newFilename = join(dirname(filename), `${basename(filename, extension)}.${targetLanguage}.srt`);
     await writeFile(newFilename, translatedSubtitleContent);
     
     // Log the result
@@ -120,17 +119,16 @@ async function extract(): Promise<void> {
         console.log(`🟡 ${subtitle.index}. ${subtitle.language} ${subtitle.title ? `(${subtitle.title})` : ''}`);
     });
 
-    const firstIndex = subtitles[0].index;
-    const lastIndex = subtitles[subtitles.length - 1].index;
-
-    const selectionValidator = createValidator(Array.from({ length: lastIndex - firstIndex + 1 }, (_, i) => `${firstIndex + i}`));
-    const selection = await askQuestion('🟣 Select a subtitle to extract: ', selectionValidator, `🔴 Invalid subtitle selected. Please select a number between ${firstIndex} and ${lastIndex}.`);
+    const streamIndexes = new Set(subtitles.map(({ index }) => String(index)));
+    /** Accepts only an index that ffprobe actually returned. */
+    const selectionValidator = (answer: string): boolean => streamIndexes.has(answer);
+    const selection = await askQuestion('🟣 Select a subtitle to extract: ', selectionValidator, '🔴 Invalid subtitle selected. Choose one of the listed stream indexes.');
     const subtitle = parseInt(selection, 10);
 
     // Get the language of the subtitle
     const language = subtitles.find((s) => s.index === subtitle)?.language ?? 'unknown';
     // Extract the selected subtitle
-    const srtContent = await extractor.extractSubtitle(language);
+    const srtContent = await extractor.extractSubtitle(subtitle);
     // Get the file extension of the subtitle
     const fileExtension = subtitles.find((s) => s.index === subtitle)?.extension ?? 'txt';
     // Save the extracted subtitle to a new file
@@ -175,13 +173,11 @@ async function merge(): Promise<void> {
     const subtitles = await extractor.listSubtitles();
 
     // Get the index of the last subtitle in the video file
-    const lastSubtitleIndex = subtitles.length > 0 ? subtitles[subtitles.length - 1].index : 0;
-
     // Merge the subtitles with the video file
     await merger.mergeSubtitles([{
         content: subtitleContent,
         language: subtitleLanguage,
-        index: lastSubtitleIndex - 1,
+        index: subtitles.length,
     }]);
 
     // Log the result
@@ -215,17 +211,16 @@ async function all(): Promise<void> {
         console.log(`🟡 ${subtitle.index}. ${subtitle.language} ${subtitle.title ? `(${subtitle.title})` : ''}`);
     });
 
-    const firstIndex = subtitles[0].index;
-    const lastIndex = subtitles[subtitles.length - 1].index;
-
-    const selectionValidator = createValidator(Array.from({ length: lastIndex - firstIndex + 1 }, (_, i) => `${firstIndex + i}`));
-    const selection = await askQuestion('🟣 Select a subtitle to translate: ', selectionValidator, `🔴 Invalid subtitle selected. Please select a number between ${firstIndex} and ${lastIndex}.`);
+    const streamIndexes = new Set(subtitles.map(({ index }) => String(index)));
+    /** Accepts only an index that ffprobe actually returned. */
+    const selectionValidator = (answer: string): boolean => streamIndexes.has(answer);
+    const selection = await askQuestion('🟣 Select a subtitle to translate: ', selectionValidator, '🔴 Invalid subtitle selected. Choose one of the listed stream indexes.');
     const subtitle = parseInt(selection, 10);
 
     // Get the language of the subtitle
     const sourceLanguage = subtitles.find((s) => s.index === subtitle)?.language ?? 'unknown';
     // Extract the selected subtitle
-    const srtContent = await extractor.extractSubtitle(sourceLanguage);
+    const srtContent = await extractor.extractSubtitle(subtitle);
     
     const targetLanguageValidator = (answer: string) => answer.toLocaleLowerCase().length > 0;
     const targetLanguage = await askQuestion('🟣 Enter the target language of the subtitle (e.g. en, nl): ', targetLanguageValidator, '🔴 Please provide a valid subtitle language (e.g. en, nl, fr)');
@@ -247,10 +242,7 @@ async function all(): Promise<void> {
     let translateMethod: SRTTranslateMethod;
     switch (translator) {
         case 'openai':
-            translateMethod = new SRTOpenAI({
-                apiKey: translatorSettings.apiKey,
-                model: translatorSettings.model,
-            }).translate;
+            translateMethod = new SRTOpenAI({ model: translatorSettings.model ?? 'gpt-4o-mini' }).translate;
             break;
         default:
             throw new Error(`Translator "${translator}"is not implemented yet.`);
@@ -299,14 +291,14 @@ async function all(): Promise<void> {
     // Create a new SRTMerger instance
     const merger = new SRTMerger(filename);
 
-    // Get the index of the last subtitle in the video file
-    const lastSubtitleIndex = subtitles.length > 0 ? subtitles[subtitles.length - 1].index : 0;
+    // Include every existing subtitle codec when calculating the output stream index.
+    const existingSubtitles = await extractor.listSubtitles();
 
     // Merge the subtitles with the video file
     await merger.mergeSubtitles([{
         content: translatedSubtitleContent,
         language: targetLanguage,
-        index: lastSubtitleIndex - 1,
+        index: existingSubtitles.length,
     }]);
 
     // Log the result

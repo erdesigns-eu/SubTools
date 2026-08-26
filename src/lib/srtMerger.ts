@@ -1,165 +1,58 @@
-import ffmpeg from 'fluent-ffmpeg';
-import path from 'path';
-import fs from 'fs';
-import os from 'os';
+import { mkdtemp, rm, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { basename, dirname, extname, join } from 'path';
+import { ffmpegBinary, runMediaCommand } from './ffmpeg.js';
 import getLanguageInfo from './languages.js';
 
-/**
- * Represents an SRT subtitle entry.
- * @property {string} content - The content of the subtitle.
- * @property {string} language - The language of the subtitle.
- * @property {number} index - The new index of the subtitle in the video file.
- */
-type SRTEntry = {
+/** A subtitle track to mux into a media container. */
+export interface SRTMergeEntry {
+    /** SubRip document to add. */
     content: string;
+    /** Language code or name stored in stream metadata. */
     language: string;
+    /** Zero-based subtitle-stream index in the output container. */
     index: number;
-};
-
-/**
- * Merges SRT subtitles with a video file using FFmpeg (MKV, MP4, etc.)
- * @class SRTMerger
- */
-class SRTMerger {
-    /**
-     * Video file path to merge subtitles with.
-     * @type {string} videoFile
-     */
-    private videoFile: string;
-
-    /**
-     * Suffix to add to the output video file.
-     * @type {string} outputSuffix
-     */
-    private outputSuffix: string = '_new';
-
-    /**
-     * Creates a new instance of the SRTMerger class.
-     * @param {string} videoFile - The video file to merge subtitles with.
-     * @constructor
-     */
-    constructor(videoFile: string, outputSuffix?: string) {
-        // Set the video file path of the video to merge subtitles with
-        this.videoFile = videoFile;
-        // Set the output suffix if provided
-        if (outputSuffix) {
-            this.outputSuffix = outputSuffix;
-        }
-    }
-
-    /**
-     * Get a random temporary file path with the specified extension.
-     * @param extension - The file extension to use.
-     * @returns {string} A random temporary file path.
-     */
-    private getRandomTempFile(extension: string): string {
-        return path.join(os.tmpdir(), `temp_${Date.now()}_${Math.random().toString(36).substring(7)}.${extension}`);
-    }
-
-    /**
-     * Removes a temporary file.
-     * @param tempFile - The path to the temporary file.
-     * @returns {Promise<void>} A promise that resolves when the file is removed.
-     */
-    private removeTempFile(tempFile: string): Promise<void> {
-        return new Promise((resolve, reject) => {
-            fs.unlink(tempFile, (error) => {
-                if (error) {
-                    reject(error);
-                }
-                else {
-                    resolve();
-                }
-            });
-        });
-    }
-
-    /**
-     * Merges the provided subtitles with the video file.
-     * @param subtitles - The subtitles to merge.
-     * @returns {Promise<void>} A promise that resolves when the subtitles are merged.
-     */
-    public mergeSubtitles(subtitles: SRTEntry[]): Promise<void> {
-        return new Promise((resolve, reject) => {
-            // Create temporary subtitle files for each subtitle content
-            const tempSubtitleFiles = subtitles.map((subtitle) => {
-                // Create a temporary file for the subtitle content
-                const tempFile = this.getRandomTempFile('srt');
-                // Write the subtitle content to the temporary file
-                fs.writeFileSync(tempFile, subtitle.content, 'utf8');
-                // Get the language information for the subtitle
-                const languageInfo = getLanguageInfo(subtitle.language);
-
-                // Return the temporary file path and language information
-                return {
-                    file: tempFile,
-                    language: languageInfo?.threeLetterCode ?? subtitle.language,
-                    title: languageInfo?.languageName ?? subtitle.language,
-                    locale: languageInfo?.localeName ?? subtitle.language,
-                    index: subtitle.index,
-                };
-            });
-
-            // Prepare the output filename with the suffix added
-            const outputFilename = this.videoFile.replace(/\.[^.]+$/, `${this.outputSuffix}$&`);
-            
-            // Prepare FFmpeg command to add all subtitles
-            const command = ffmpeg(this.videoFile);
-
-            // Add new subtitle files as inputs
-            tempSubtitleFiles.forEach((fileObj) => {
-                command.input(fileObj.file);
-            });
-
-            const videoIsMKV = this.videoFile.endsWith('.mkv');
-            const subtitleFormat = videoIsMKV ? 'srt' : 'mov_text';
-
-            command.output(outputFilename)   
-                .outputOptions([
-                    `-map 0`,                                                                        // Include all streams from the original video (video, audio, existing subtitles)
-                    ...tempSubtitleFiles.map((_, index) => `-map ${index + 1}`),                     // Map each new subtitle input
-                    `-c:v copy`,                                                                     // Copy video stream without re-encoding
-                    `-c:a copy`,                                                                     // Copy audio stream without re-encoding
-                    `-c copy`,                                                                       // Preserve format for existing subtitles
-                    ...tempSubtitleFiles.map((_, index) => `-c:s:${index + 1} ${subtitleFormat}`),   // Convert newly added subtitles to the correct format
-                    ...tempSubtitleFiles.map(
-                        (fileObj) => `-metadata:s:s:${fileObj.index} language=${fileObj.language}`   // Set the language metadata for each subtitle
-                    ),
-                    ...tempSubtitleFiles.map(
-                        (fileObj) => `-metadata:s:s:${fileObj.index} handler_name=${fileObj.title}`  // Set the handler name for each subtitle
-                    ),
-                    ...tempSubtitleFiles.map(
-                        (fileObj) => `-metadata:s:s:${fileObj.index} title=${fileObj.locale}`        // Set the title for each subtitle
-                    ),
-                    '-movflags +faststart',                                                          // Optimize for streaming
-                ]);
-    
-            // Clean up temporary files
-            const cleanupTempFiles = async (): Promise<void> => {
-                for (const fileObj of tempSubtitleFiles) {
-                    await this.removeTempFile(fileObj.file);
-                }
-            };
-
-            // Execute FFmpeg command to mux the subtitles into the video
-            // and resolve when the command completes successfully or reject on error
-            // with the error message.
-            command
-                .on('start', (command) => {
-                    console.log('command:', command);
-                    console.log('🟡 Merging subtitles with video...');
-                })
-                .on('end', async () => {
-                    await cleanupTempFiles(); // Clean up temporary files on completion
-                    resolve();                // Resolve the promise when done
-                })
-                .on('error', async (error) => {
-                    await cleanupTempFiles(); // Clean up temporary files on error
-                    reject(error);            // Reject the promise with the error
-                })
-                .run();                       // Run the FFmpeg command
-        });
-    }
 }
 
-export default SRTMerger;
+/** Muxes SubRip subtitles into video containers without re-encoding audio or video. */
+export default class SRTMerger {
+    /** Creates a merger for a video file and optional output filename suffix. */
+    public constructor(private readonly videoFile: string, private readonly outputSuffix = '_new') {}
+
+    /** Merges subtitle tracks and cleans temporary files on success or failure. */
+    public async mergeSubtitles(subtitles: readonly SRTMergeEntry[]): Promise<void> {
+        if (!subtitles.length) throw new Error('At least one subtitle is required.');
+        const directory = await mkdtemp(join(tmpdir(), 'subtools-'));
+        try {
+            const files = await Promise.all(subtitles.map(async (subtitle, index) => {
+                const file = join(directory, `${index}.srt`);
+                await writeFile(file, subtitle.content, 'utf8');
+                return { file, subtitle, language: getLanguageInfo(subtitle.language) };
+            }));
+            const extension = extname(this.videoFile);
+            const output = join(dirname(this.videoFile), `${basename(this.videoFile, extension)}${this.outputSuffix}${extension}`);
+            const args = ['-v', 'error', '-n', '-i', this.videoFile];
+            for (const item of files) args.push('-i', item.file);
+            args.push('-map', '0');
+            for (let index = 0; index < files.length; index++) args.push('-map', `${index + 1}:0`);
+            args.push('-c', 'copy');
+            const indexes = new Set<number>();
+            for (const subtitle of subtitles) {
+                if (!Number.isInteger(subtitle.index) || subtitle.index < 0 || indexes.has(subtitle.index)) {
+                    throw new Error('Subtitle output indexes must be unique non-negative integers.');
+                }
+                indexes.add(subtitle.index);
+            }
+            for (let index = 0; index < files.length; index++) {
+                const item = files[index]!;
+                const streamIndex = item.subtitle.index;
+                args.push(`-c:s:${streamIndex}`, extension.toLowerCase() === '.mkv' ? 'subrip' : 'mov_text');
+                args.push(`-metadata:s:s:${streamIndex}`, `language=${item.language?.threeLetterCode ?? item.subtitle.language}`);
+                args.push(`-metadata:s:s:${streamIndex}`, `title=${item.language?.languageName ?? item.subtitle.language}`);
+            }
+            if (extension.toLowerCase() === '.mp4') args.push('-movflags', '+faststart');
+            args.push(output);
+            await runMediaCommand(ffmpegBinary(), args);
+        } finally { await rm(directory, { recursive: true, force: true }); }
+    }
+}

@@ -8,16 +8,16 @@ import settings from './modes/settings.js';
  * @returns {void} Nothing
  */
 function printHeader(): void {
-    // Print the header to the console  
+    // Print the header to the console
     clearTerminal(header);
     // Print a newline
     console.log();
     // Print the author's name
     console.log('Author...: Ernst Reidinga - ERDesigns');
     // Print the version of the application
-    console.log('Version..: 1.0.0');
+    console.log('Version..: 1.1.0');
     // Print the date of the release
-    console.log('Date.....: 30/11/2024')
+    console.log('Runtime..: Node.js 22+')
     // Print a newline
     console.log();
 }
@@ -60,8 +60,9 @@ async function main(): Promise<void> {
                 break;
         }
     }
-    catch (error: any) {
-        console.error(`🔴 ${error.message ?? error}`);
+    catch (error: unknown) {
+        console.error(`🔴 ${error instanceof Error ? error.message : String(error)}`);
+        process.exitCode = 1;
     }
     finally {
         closeRL();
@@ -70,4 +71,4 @@ async function main(): Promise<void> {
 
 // Call the main function
 await main();
-  
+

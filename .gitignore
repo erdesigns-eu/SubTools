@@ -1,5 +1,19 @@
-node_modules
-dist
-package-lock.json
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
 settings.json
-index.old
+
+# Logs, coverage, and editor/OS files
+*.log
+coverage/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
