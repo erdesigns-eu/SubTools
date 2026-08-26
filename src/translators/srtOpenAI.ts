@@ -1,253 +1,109 @@
-import type { SRTTranslateCaption, SRTTranslateMethod } from '../lib/srtTranslator.ts';
+import type { SRTTranslateCaption, SRTTranslateMethod } from '../lib/srtTranslator.js';
 
-/**
- * OpenAI Model Type
- * @property gpt-4o-mini - GPT-4 Omni Model Mini
- * @property gpt-4o - GPT-4 Omni Model Full
- * @property o1-mini - OpenAI Reasoning Model Mini
- * @property o1-preview - OpenAI Reasoning Model Full
- */
-const openAIModels = ['gpt-4o-mini', 'gpt-4o', 'o1-mini', 'o1-preview'] as const;
-type OpenAIModel = typeof openAIModels[number];
-
-/**
- * OpenAI API Key Type
- * @example 'sk-1234567890abcdef1234567890abcdef'
- */
-type OpenAIApiKey = string;
-
-/**
- * OpenAI Translate Prompt Type
- * @param sourceLanguage - The source language.
- * @param targetLanguage - The target language.
- */
-type OpenAITranslatePrompt = (sourceLanguage: string, targetLanguage: string) => string;
-
-/**
- * Prompt to translate the JSON values from the source language to the target language.
- * @param sourceLanguage - The source language.
- * @param targetLanguage - The target language.
- * @returns The prompt to translate the JSON values.
- */
-const TRANSLATE_PROMPT: OpenAITranslatePrompt = (sourceLanguage: string, targetLanguage: string) => `
-Translate the following JSON values from ${sourceLanguage} to ${targetLanguage}. 
-
-- Only translate the **values** of the JSON object. **Do not modify, remove, or change any keys or the structure**.
-- Ensure that the **exact structure** of the original JSON is preserved.
-- For each key, provide the translated value. **Do not omit any key-value pairs**, even if a value is empty or seems irrelevant.
-- The output should only contain the translated JSON object, without any extra explanations or text.
-- The translated JSON object must be **valid JSON**. Ensure that **all keys remain the same**, and **no keys are missing or added**.
-- If any value is empty or not translatable, leave it as is (do not remove the key), and simply provide the original value as is.
-- Use the context from the surrounding subtitles (the text before and after) to ensure the translation is accurate and coherent. Maintain the appropriate tone and flow between subtitles, considering the context provided.
-- If a subtitle contains cultural references, idioms, or phrases that do not directly translate, adapt the translation to convey the correct meaning while preserving the tone and intent.
-- Correct any **grammatical or spelling errors** in the original subtitle text. Ensure that the translated text is grammatically correct, properly spelled, and follows standard language conventions.
-
-Ensure that all key-value pairs are **correctly translated**, that the **structure is maintained** as in the original, and that translations remain accurate within the surrounding context.
-`.trim();
-
-/**
- * OpenAI Parameters Type
- * @param apiKey - OpenAI API Key.
- * @param model - OpenAI Model.
- * @param temperature - Model Temperature.
- * @param seed - Model Seed.
- * @param prompt - Model Translate Prompt.
- */
-type SRTOpenAIParams = {
-    apiKey: OpenAIApiKey;
-    model: OpenAIModel;
-    temperature?: number;
-    seed?: number;
+/** Models shown by the interactive settings menu; `OPENAI_MODEL` may select another compatible model. */
+export const openAIModels = ['gpt-4o-mini', 'gpt-4o'] as const;
+/** A model identifier accepted by the OpenAI Responses API. */
+export type OpenAIModel = string;
+/** An OpenAI API key read from `OPENAI_API_KEY`. */
+export type OpenAIApiKey = string;
+/** Produces translation instructions for a language pair. */
+export type OpenAITranslatePrompt = (sourceLanguage: string, targetLanguage: string) => string;
+/** Configuration for the focused OpenAI subtitle translator. */
+export interface SRTOpenAIParams {
+    /** API credential; defaults to `OPENAI_API_KEY`. */
+    apiKey?: OpenAIApiKey;
+    /** Model identifier; defaults to `OPENAI_MODEL` or `gpt-4o-mini`. */
+    model?: OpenAIModel;
+    /** Optional replacement for the concise translation prompt. */
     prompt?: OpenAITranslatePrompt;
+    /** Optional fetch implementation for compatible runtimes and tests. */
+    fetchImplementation?: typeof fetch;
 }
 
-/**
- * Class for translating SRT captions using OpenAI Completions API
- * @class SRTOpenAI
- */
-class SRTOpenAI {
-    /**
-     * OpenAI API Key for Authorization
-     * @type {OpenAIApiKey}
-     */
-    private apiKey: OpenAIApiKey;
-
-    /**
-     * OpenAI Model for Translation
-     * @type {OpenAIModel}
-     */
-    private model: OpenAIModel;
-
-    /**
-     * Model Temperature for Randomness
-     * @type {number}
-     */
-    private temperature: number = 0;
-
-    /**
-     * Model Seed for Reproducibility
-     * @type {number}
-     */
-    private seed: number = 1234;
-
-    /**
-     * OpenAI Translate Prompt
-     * @type {OpenAITranslatePrompt}
-     */
-    private prompt: OpenAITranslatePrompt;
-
-    /**
-     * Constructor for SRTOpenAI Class.
-     * @param {OpenAIApiKey} apiKey - OpenAI API Key
-     * @param {OpenAIModel} model - OpenAI Model
-     */
-    constructor(params: SRTOpenAIParams) {
-        // Check if the API Key is provided
-        if (!params.apiKey) {
-            throw new Error('OpenAI API Key is required');
-        }
-        // Check if the Model is provided
-        if (!params.model) {
-            throw new Error('OpenAI Model is required');
-        }
-
-        // Set the apiKey and model from the parameters
-        this.apiKey = params.apiKey;
-        this.model = params.model;
-
-        // Check if the Temperature is provided
-        if (params.temperature) {
-            this.temperature = params.temperature;
-        }
-        // Check if the Seed is provided
-        if (params.seed) {
-            this.seed = params.seed
-        }
-
-        // Check if the Translate Prompt is provided
-        if (params.prompt) {
-            this.prompt = params.prompt;
-        }
-        else {
-            this.prompt = TRANSLATE_PROMPT;
-        }
-    }
-
-    /**
-     * Convert an array of SRTTranslateCaption objects to an object with the ID as the key.
-     * @param array - The array of SRTTranslateCaption objects.
-     * @returns An object with the ID as the key.
-     */
-    private convertArrayToObject(array: SRTTranslateCaption[]): { [key: string]: string } {
-        // Create an object to store the key-value pairs
-        const obj: { [key: string]: string } = {};
-
-        // Loop through the array and add each item to the object
-        for (const item of array) {
-            obj[item.id] = item.text;
-        }
-
-        // Return the object
-        return obj;
-    }
-
-    /**
-     * Convert an object with key-value pairs to an array of SRTTranslateCaption objects.
-     * @param obj - The object with key-value pairs.
-     * @returns An array of SRTTranslateCaption objects.
-     */
-    private convertObjectToArray(obj: { [key: string]: string }): SRTTranslateCaption[] {
-        // Create an array to store the SRTTranslateCaption objects
-        const array: SRTTranslateCaption[] = [];
-
-        // Loop through the object and convert each key-value pair to a SRTTranslateCaption object
-        for (const key in obj) {
-            array.push({ id: key, text: obj[key] });
-        }
-
-        // Return the array
-        return array;
-    }
-
-    /**
-     * Translate an array of SRTTranslateCaption objects from the source language to the target language.
-     * @param captions - The array of SRTTranslateCaption objects to translate.
-     * @param sourceLanguage - The source language of the captions.
-     * @param targetLanguage - The target language for the translation.
-     * @returns A Promise that resolves to the translated array of SRTTranslateCaption objects.
-     */
-    public translate: SRTTranslateMethod = async (captions: SRTTranslateCaption[], sourceLanguage: string, targetLanguage: string): Promise<SRTTranslateCaption[]> => {
-        // Convert the array of SRTTranslateCaption objects to an object with the ID as the key
-        // because we are using 'json_object' response format in the OpenAI API request, we need
-        // to provide the data in the form of an object instead of an array.
-        const sourceData = this.convertArrayToObject(captions);
-
-        // Request the translation from the OpenAI API
-        const response = await fetch('https://api.openai.com/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${this.apiKey}`,
-            },
-            body: JSON.stringify({
-                // The model parameter specifies the model to use for the completion.
-                model: this.model,
-                // The messages array contains the conversation history between the model and the user.
-                messages: [
-                    // The system message tells the model to what to do. In this case, we are asking the model to translate the text,
-                    // and we are providing the source and target languages for the translation.
-                    {
-                        role: 'system',
-                        content: this.prompt(sourceLanguage, targetLanguage),
-                    },
-                    // The user message is the input text that we want to translate, in this case,
-                    // it is the extracted subtitles from the SRT file.
-                    {
-                        role: 'user',
-                        content: JSON.stringify(sourceData),
-                    }
-                ],
-                // JSON Mode - This will ensure that the response is a valid JSON object.
-                // *** It is important to always inform the model that we are expecting a valid JSON object as the response. ***
-                // @see https://platform.openai.com/docs/guides/json-mode
-                response_format: {
-                    type: 'json_object',
-                },
-                // The temperature parameter controls the randomness of the completions.
-                // Lower values make the completions more deterministic and higher values make them more diverse.
-                // Since we are translating text, we want to keep the temperature at 0 to ensure that the translation is accurate,
-                // and reproducible. This will prevent the model from introducing any randomness in the translation.
-                temperature: this.temperature,
-                // The seed parameter controls randomization, by using a fixed seed, we can ensure that the results are reproducible.
-                // @see https://platform.openai.com/docs/advanced-usage/reproducible-outputs
-                seed: this.seed,
-            })
-        });
-    
-        // Parse the response from the OpenAI API
-        const data = await response.json();
-    
-        // Check if the response contains any errors
-        if (data.choices.length === 0) {
-            throw new Error('No response from the OpenAI API');
-        }
-        // Check if the response contains the translated JSON object
-        if (data.choices[0].message.content === undefined) {
-            throw new Error('Invalid response from the OpenAI API');
-        }
-        // Check if the response contains an error message
-        if (data.choices[0].message.content.startsWith('Error:')) {
-            throw new Error(data.choices[0].message.content);
-        }
-
-        // Parse the translated JSON object from the response
-        const targetData = JSON.parse(data.choices[0].message.content);
-    
-        // Convert the translated JSON object to an array of SRTTranslateCaption objects
-        return this.convertObjectToArray(targetData);
-    }
+const defaultPrompt: OpenAITranslatePrompt = (source, target) => `Translate the values of the supplied JSON object from ${source} to ${target}. Preserve every key, markup, line break, tone, and meaning. Return only a valid JSON object with exactly the same keys.`;
+/** Minimal Responses API payload consumed by the translator. */
+interface ResponsesPayload {
+    /** Convenience output field returned by some compatible runtimes. */
+    output_text?: unknown;
+    /** API error details. */
+    error?: ResponsesError;
+    /** Response items containing generated text or refusals. */
+    output?: ResponsesOutput[];
+}
+/** Error object returned by the Responses API. */
+interface ResponsesError {
+    /** Human-readable API error message. */
+    message?: unknown;
+}
+/** Generated Responses API output item. */
+interface ResponsesOutput {
+    /** Text or refusal content emitted for the item. */
+    content?: ResponsesContent[];
+}
+/** Generated text or refusal within a response item. */
+interface ResponsesContent {
+    /** Generated output text. */
+    text?: unknown;
+    /** Model refusal message. */
+    refusal?: unknown;
 }
 
-export default SRTOpenAI;
-export { openAIModels };
-export type { OpenAIModel, OpenAIApiKey, OpenAITranslatePrompt, SRTOpenAIParams };
+/** Translates caption batches with the OpenAI Responses API and validates its structured output. */
+export default class SRTOpenAI {
+    /** API credential sent in the Authorization header. */
+    private readonly apiKey: string;
+    /** Responses API model identifier. */
+    private readonly model: string;
+    /** Function that creates translation instructions. */
+    private readonly prompt: OpenAITranslatePrompt;
+    /** Fetch implementation, replaceable for deterministic tests. */
+    private readonly request: typeof fetch;
+
+    /** Creates a translator; credentials default to `OPENAI_API_KEY`. */
+    public constructor(params: SRTOpenAIParams = {}) {
+        this.apiKey = params.apiKey ?? process.env.OPENAI_API_KEY ?? '';
+        if (!this.apiKey) throw new Error('OPENAI_API_KEY is required for OpenAI translation.');
+        this.model = params.model ?? process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
+        this.prompt = params.prompt ?? defaultPrompt;
+        this.request = params.fetchImplementation ?? fetch;
+    }
+
+    /** Translates one caption batch and rejects missing, extra, or malformed values. */
+    public translate: SRTTranslateMethod = async (captions, sourceLanguage, targetLanguage): Promise<SRTTranslateCaption[]> => {
+        if (captions.length === 0) return [];
+        const input = Object.fromEntries(captions.map(({ id, text }) => [id, text]));
+        const properties = Object.fromEntries(captions.map(({ id }) => [id, { type: 'string' }]));
+        let response: Response;
+        try {
+            response = await this.request('https://api.openai.com/v1/responses', {
+                method: 'POST',
+                headers: { authorization: `Bearer ${this.apiKey}`, 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    model: this.model,
+                    instructions: this.prompt(sourceLanguage, targetLanguage),
+                    input: JSON.stringify(input),
+                    text: { format: { type: 'json_schema', name: 'subtitle_translations', strict: true, schema: { type: 'object', properties, required: captions.map(({ id }) => id), additionalProperties: false } } },
+                }),
+            });
+        } catch (error) { throw new Error(`OpenAI request failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error }); }
+        const retry = response.headers.get('retry-after');
+        const raw = await response.text();
+        let payload: ResponsesPayload;
+        try { payload = JSON.parse(raw) as ResponsesPayload; } catch { throw new Error(`OpenAI returned a non-JSON response (HTTP ${response.status}).`); }
+        if (!response.ok) {
+            const message = typeof payload.error?.message === 'string' ? payload.error.message : response.statusText;
+            throw new Error(`OpenAI API error ${response.status}: ${message}${retry ? ` (retry after ${retry}s)` : ''}`);
+        }
+        const text = typeof payload.output_text === 'string' ? payload.output_text : payload.output?.flatMap(item => item.content ?? []).find(item => typeof item.text === 'string')?.text;
+        const refusal = payload.output?.flatMap(item => item.content ?? []).find(item => typeof item.refusal === 'string')?.refusal;
+        if (typeof refusal === 'string') throw new Error(`OpenAI refused the translation request: ${refusal}`);
+        if (typeof text !== 'string') throw new Error('OpenAI response did not contain output text.');
+        let translated: unknown;
+        try { translated = JSON.parse(text); } catch (error) { throw new Error('OpenAI returned malformed translation JSON.', { cause: error }); }
+        if (!translated || typeof translated !== 'object' || Array.isArray(translated)) throw new Error('OpenAI translation output must be a JSON object.');
+        const record = translated as Record<string, unknown>;
+        const expected = new Set(captions.map(({ id }) => id));
+        if (Object.keys(record).some(key => !expected.has(key))) throw new Error('OpenAI translation output contained unexpected caption IDs.');
+        return captions.filter(({ id }) => typeof record[id] === 'string').map(({ id }) => ({ id, text: record[id] as string }));
+    };
+}

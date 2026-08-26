@@ -5,7 +5,7 @@
  * @property {string} twoLetterCode - The two-letter language code.
  * @property {string} localeName - The locale name of the language.
  */
-type LanguageInfo = {
+export type LanguageInfo = {
     languageName: string;
     threeLetterCode: string;
     twoLetterCode: string;
@@ -458,8 +458,8 @@ export default function getLanguageInfo(languageCode: string): LanguageInfo | nu
     // If the language is not found, try to find it by the three-letter code
     if (!language) {
         for (const key in languageData) {
-            if (languageData[key].threeLetterCode === languageCode.toLowerCase()) {
-                return languageData[key];
+            if (languageData[key]!.threeLetterCode === languageCode.toLowerCase()) {
+                return languageData[key]!;
             }
         }
     }
@@ -467,8 +467,8 @@ export default function getLanguageInfo(languageCode: string): LanguageInfo | nu
     // If the language is still not found, try to find it by the language name
     if (!language) {
         for (const key in languageData) {
-            if (languageData[key].languageName.toLowerCase() === languageCode.toLowerCase()) {
-                return languageData[key];
+            if (languageData[key]!.languageName.toLowerCase() === languageCode.toLowerCase()) {
+                return languageData[key]!;
             }
         }
     }

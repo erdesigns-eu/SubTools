@@ -1,6 +1,5 @@
 import { askQuestion, createValidator, readSettings, writeSettings, clearTerminal } from '../lib/common.js';
 import { openAIModels } from '../translators/srtOpenAI.js'
-import type { OpenAIModel } from '../translators/srtOpenAI.js';
 
 /**
  * The list of available translators.
@@ -57,24 +56,20 @@ async function translator(): Promise<void> {
  * @returns {Promise<void>} Nothing
  */
 async function openai(): Promise<void> {
-    const apiKeyValidator = (answer: string) => /^sk-[A-Za-z0-9]{32,40}$/.test(answer);
-    const apiKey = await askQuestion('🟣 Enter the OpenAI API Key: ', apiKeyValidator, '🔴 Invalid API Key provided. Please provide a valid OpenAI API Key.');
-
-    const modelValidator = (answer: string) => openAIModels.includes(answer.toLowerCase() as OpenAIModel);
+    const modelValidator = (answer: string) => (openAIModels as readonly string[]).includes(answer.toLowerCase());
     const model = await askQuestion('🟣 Enter the OpenAI Model: ', modelValidator, `🔴 Invalid model selected. Please select one of the following: ${openAIModels.join(', ')}`)
 
     // Read the current settings
     const storedSettings = await readSettings();
     // Update the OpenAI settings
     storedSettings.openai = {
-        apiKey,
         model
     };
     // Write the updated settings to disk
     await writeSettings(storedSettings);
 
     // Log that the settings have been saved
-    clearTerminal('🟢 OpenAI settings saved.');
+    clearTerminal('🟢 OpenAI model saved. Set the API key in OPENAI_API_KEY.');
 }
 
 /**
